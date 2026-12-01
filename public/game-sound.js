@@ -19,6 +19,7 @@
     bean: [[720, .075, 'sine'], [500, .06, 'triangle', .03]],
     start: [[440, .09, 'triangle'], [660, .09, 'triangle', .1], [880, .12, 'triangle', .2]],
     finish: [[660, .1, 'sine'], [880, .12, 'triangle', .12], [1040, .16, 'triangle', .26]],
+    tumble: [[520, .07, 'triangle'], [320, .09, 'triangle', .055], [142, .17, 'sine', .12]],
     fail: [[310, .12, 'triangle'], [170, .16, 'triangle', .09]],
     blast: [[120, .19, 'sawtooth'], [68, .28, 'triangle', .04]],
   };

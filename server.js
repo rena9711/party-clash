@@ -14,15 +14,35 @@ const roomPass=process.env.PARTY_CLASH_ENABLE_PAYMENTS==='true'?createRoomPass(p
 const Stack=require('./public/stack-core');
 const Push=require('./public/push-core');
 const rooms=new Map(),GAMES=['tap','precision','stack','memory','bomb','mine','race','push'];
-function broadcastPush(r){io.to(r.code).volatile.emit('push-state',{...Push.snapshot(r.push,Date.now()),round:r.round})}
+function pushSnapshot(r){return {...Push.snapshot(r.push,Date.now()),code:r.code,round:r.round}}
+function broadcastPush(r,final=false){
+ const peers=io.to(r.code);
+ (final?peers:peers.volatile).emit('push-state',pushSnapshot(r));
+}
 function finishPush(r){
  if(r.phase!=='playing'||r.game!=='push'||!r.push)return;
- clearInterval(r.pushInterval);r.pushInterval=null;
- const standings=Push.standings(r.push),humans=standings.filter(p=>!p.bot&&r.players.has(p.id)),points=[100,70,50,30,20,10,5,3,2,1];
- r.phase='results';r.results=humans.map((p,i)=>{const player=r.players.get(p.id),rank=standings.indexOf(p)+1,earned=points[rank-1]??0;player.value=p.hits;player.submitted=true;player.score+=earned;return {id:p.id,name:p.name,value:p.hits,earned,pushRank:rank,pushLost:humans.length>1&&!p.alive&&r.push.eliminated.find(id=>humans.some(h=>h.id===id))===p.id,pushAlive:p.alive,pushAnimal:p.animal}});
+ const {ordered,loser}=Push.outcome(r.push);
+ const multiplayer=r.roundPlayerIds.length>1;
+ const points=[100,70,50,30,20,10,5,3,2,1];
+ r.phase='results';
+ r.results=ordered.flatMap((p,i)=>{
+  const player=r.players.get(p.id);
+  if(p.bot||!player)return [];
+  const earned=points[i];
+  player.value=p.hits;player.submitted=true;player.score+=earned;
+  return [{id:p.id,name:p.name,value:p.hits,earned,pushRank:i+1,pushLost:multiplayer&&p.id===loser,pushAlive:p.alive,pushAnimal:p.animal}];
+ });
  emit(r);
+ if(multiplayer)recordPushScores(r);
 }
-function pushTick(r){if(r.phase!=='playing'||r.game!=='push'||!r.push){clearInterval(r.pushInterval);return}const done=Push.tick(r.push,Date.now());broadcastPush(r);if(done)finishPush(r)}
+function pushTick(r,now=Date.now()){
+ if(r.phase!=='playing'||r.game!=='push'||!r.push)return;
+ if(!Push.tick(r.push,now)){broadcastPush(r);return}
+ clearInterval(r.pushInterval);r.pushInterval=null;
+ broadcastPush(r,true);
+ // Let the final fall render on both clients before switching to results.
+ r.timer=setTimeout(()=>finishPush(r),650);
+}
 
 
 let RaceV3;
@@ -305,7 +325,7 @@ s.on('join',(input,ack)=>{
   ack?.({ok:true,code:c,id:s.id});
   emit(r);
   if(r.phase==='playing'&&r.game==='memory')s.emit('memory-state',MemoryTournament.snapshot(r.memory,Date.now()));
-  if(r.phase==='playing'&&r.game==='push'&&r.push)s.emit('push-state',{...Push.snapshot(r.push,Date.now()),round:r.round});
+  if(r.phase==='playing'&&r.game==='push'&&r.push)s.emit('push-state',pushSnapshot(r));
   if(r.phase==='playing'&&r.game==='race')s.emit('race-state',RaceV3.snapshotRace(r.race,s.id,Date.now()));
 });
 s.on('room-pass',async(input,ack)=>{
@@ -337,7 +357,7 @@ s.on('room-pass',async(input,ack)=>{
 });
 s.on('race-character',(character,ack)=>{
   const room=get(s),player=room?.players.get(s.id);
-  if(!player||!['lobby','results'].includes(room.phase)||room.selectedGame!=='race'||!animals.some(([id])=>id===character)){
+  if(!player||!['lobby','results'].includes(room.phase)||!['race','push'].includes(room.selectedGame)||!animals.some(([id])=>id===character)){
     return ack?.({error:'当前不能选择该角色'});
   }
   if([...room.players.values()].some(other=>other.id!==s.id&&other.character===character)){
@@ -422,9 +442,12 @@ s.on('tap-count',({count,round}={})=>{
 s.on('bomb-guess',({number}={})=>{const r=get(s);if(r&&typeof number==='number')guessBomb(r,s.id,number)});
 s.on('push-dash',(input,ack)=>{
  const r=get(s),now=Date.now();
- if(!r||r.phase!=='playing'||r.game!=='push'||!r.push||input?.round!==r.round||r.players.get(s.id)?.online===false){if(typeof ack==='function')ack({ok:false});return}
- const done=Push.tick(r.push,now);if(done){finishPush(r);if(typeof ack==='function')ack({ok:false});return}
- const ok=Push.dash(r.push,s.id,input?.x,input?.y,now);if(ok)broadcastPush(r);if(typeof ack==='function')ack({ok});
+ const reply=typeof ack==='function'?ack:()=>{};
+ if(!r||r.phase!=='playing'||r.game!=='push'||!r.push||r.push.finished||input?.round!==r.round||r.players.get(s.id)?.online!==true)return reply({ok:false});
+ if(Push.tick(r.push,now)){pushTick(r,now);return reply({ok:false})}
+ const ok=Push.dash(r.push,s.id,input.x,input.y,now);
+ if(ok)broadcastPush(r);
+ reply({ok});
 });
 s.on('snake-skill',skill=>{
  const r=get(s),p=r?.snake?.players.find(p=>p.id===s.id),now=Date.now();
@@ -458,6 +481,16 @@ const DATA=process.env.DATA_DIR||path.join(__dirname,'data');fs.mkdirSync(DATA,{
 const DBFILE=path.join(DATA,'demo.json');let db={players:{},scores:[],challenges:[],matches:[]};
 try{db={...db,...JSON.parse(fs.readFileSync(DBFILE,'utf8'))}}catch{}
 function persist(){const tmp=DBFILE+'.tmp';fs.writeFileSync(tmp,JSON.stringify(db));fs.renameSync(tmp,DBFILE)}
+function recordPushScores(room){
+ const at=Date.now();
+ for(const result of room.results){
+  const id=room.players.get(result.id)?.session;
+  if(!sid(id))continue;
+  if(!player(id))db.players[id]={name:result.name,updated:at};
+  db.scores.push({id,game:'push',score:result.earned,at});
+ }
+ try{persist()}catch(error){console.error('Push leaderboard save failed:',error.message)}
+}
 function sid(v){return typeof v==='string'&&/^[a-f0-9-]{12,80}$/i.test(v)}
 function gameId(g){return ['tap','precision','reaction','stack','memory','bomb','mine'].includes(g)}
 function player(id){return db.players[id]}
