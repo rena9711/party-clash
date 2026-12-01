@@ -14,12 +14,14 @@ function emitAck(event,data,userInitiated=true){
    return;
   }
   myId=res.id;
+  if(data.name)localStorage.setItem('clash-room-nickname',data.name);
   if(res.code){
    localStorage.setItem('clash-room-'+res.code,'joined');
    const inviteUrl=roomInviteUrl(res.code);
    const roomUrl=inviteUrl.pathname+inviteUrl.search;
    history.replaceState({},'', window.RaceMulti?.route(roomUrl)??roomUrl);
-   document.querySelector('meta[property="og:url"]')?.setAttribute('content',inviteUrl.href);
+   const shareMeta=document.querySelector('meta[property="og:url"]');
+   if(shareMeta)shareMeta.content=inviteUrl.href;
   }
   if(event==='create'&&games.some(g=>g[0]===requestedGame))socket.emit('select-game',{game:requestedGame});
   if(room)showRoom();
@@ -38,6 +40,7 @@ function home(){
   <button class="btn secondary" id="join" type="submit" data-room-entry disabled>确认并加入房间</button>
  </form>`);
  const name=$('name'),code=$('code'),feedback=$('identity-feedback'),create=$('create'),join=$('join');
+ if(invite)name.value=localStorage.getItem('clash-room-nickname')||'';
  function refreshEntry(showError){
   const result=PartyIdentity.validateName(name.value);
   if(showError)feedback.textContent=name.value?result.error||'':'';
@@ -48,6 +51,7 @@ function home(){
  }
  name.oninput=()=>refreshEntry(true);
  code.oninput=()=>refreshEntry(false);
+ refreshEntry(false);
  if(create)create.onclick=()=>{const result=refreshEntry(true);if(!result.error)emitAck('create',{name:result.name})};
  $('identity-form').onsubmit=event=>{
   event.preventDefault();
@@ -64,6 +68,8 @@ function leaveRoom(toHome=false){
   localStorage.removeItem('clash-room-'+room.code);
   if(disbanding||toHome===true){location.replace('/');return}
   history.replaceState({},'', window.RaceMulti?.route('/multiplayer.html')??'/multiplayer.html');
+  const shareMeta=document.querySelector('meta[property="og:url"]');
+  if(shareMeta)shareMeta.content=new URL('/multiplayer.html',location.origin).href;
   room=null;myId=null;config=null;home();
  });
 }
@@ -172,7 +178,7 @@ async function shareRoom(){
  const code=room?.code;
  if(!code)return;
  const url=roomInviteUrl(code).href;
- const title=document.title;
+ const title=document.querySelector('meta[property="og:title"]')?.content||document.title;
  const text=document.querySelector('meta[property="og:description"]')?.content;
  try{
   if(navigator.share){await navigator.share({title,text,url});return}
@@ -214,4 +220,14 @@ function bindArena(){let s=local,g=config.game;if($('tap')){const button=$('tap'
 function startLocal(){local={started:false,submitted:false,hits:0,tries:0,best:0,pos:0,base:performance.now(),reaction:0,lane:1,hazard:0,lastHazard:Date.now(),holder:0,lastBomb:Date.now(),note:'',open:[],mine:config.seed%9};if(config.game==='reaction'){local.greenAt=config.startsAt+1200+(config.seed%2500);local.greenPerf=performance.now()+(local.greenAt-Date.now())}}
 socket.on('room-pass-required',message=>window.RoomPass?.feedback(message));
 socket.on('room-closed',()=>{if(room)localStorage.removeItem('clash-room-'+room.code);location.replace('/')});
-socket.on('stack-state',data=>window.StackRoom?.receive(data));socket.on('snake-state',data=>SnakeRoom.receive(data));socket.on('memory-state',data=>MemoryMulti.receive(data));socket.on('race-state',data=>window.RaceMulti?.receive(data));socket.on('room',r=>{const previous=room;if(previous?.code===r.code&&previous?.phase==='playing'&&r.phase==='results')window.PartySound?.play('finish');room=r;if(!myId&&r.players.some(p=>p.id===socket.id))myId=socket.id;if(room.phase!=='playing')stop();if(room.phase!=='results')document.querySelector('.punishment')?.remove();showRoom()});socket.on('game-config',c=>{window.PartySound?.play('start');config=c;startLocal();if(room?.phase==='playing')showRoom()});socket.on('effect',e=>{effect=e;notice=`${e.from} 对你使用 ${e.card}！`;const n=$('notice');if(n){n.style.display='block';n.textContent=notice}if(e.card==='freeze'){const a=$('arena');if(a){a.style.pointerEvents='none';setTimeout(()=>a.style.pointerEvents='',1200)}}if(e.card==='ghost'){const a=$('arena');if(a){a.style.filter='blur(7px)';setTimeout(()=>a.style.filter='',1200)}}});socket.on('notice',t=>{notice=t;alert(t)});socket.on('disconnect',()=>{window.RaceMulti?.disconnect();notice='连接暂时中断，恢复网络后将自动重连'});socket.on('connect',()=>{const invite=new URLSearchParams(location.search).get('room');if(invite&&/^[A-F0-9]{6}$/i.test(invite)&&rememberedRoom(invite.toUpperCase()))emitAck('join',{resume:true,code:invite.toUpperCase()},false)});home();
+socket.on('stack-state',data=>window.StackRoom?.receive(data));socket.on('snake-state',data=>SnakeRoom.receive(data));socket.on('memory-state',data=>MemoryMulti.receive(data));socket.on('race-state',data=>window.RaceMulti?.receive(data));socket.on('room',r=>{const previous=room;if(previous?.code===r.code&&previous?.phase==='playing'&&r.phase==='results')window.PartySound?.play('finish');room=r;if(!myId&&r.players.some(p=>p.id===socket.id))myId=socket.id;if(room.phase!=='playing')stop();if(room.phase!=='results')document.querySelector('.punishment')?.remove();showRoom()});socket.on('game-config',c=>{window.PartySound?.play('start');config=c;startLocal();if(room?.phase==='playing')showRoom()});socket.on('effect',e=>{effect=e;notice=`${e.from} 对你使用 ${e.card}！`;const n=$('notice');if(n){n.style.display='block';n.textContent=notice}if(e.card==='freeze'){const a=$('arena');if(a){a.style.pointerEvents='none';setTimeout(()=>a.style.pointerEvents='',1200)}}if(e.card==='ghost'){const a=$('arena');if(a){a.style.filter='blur(7px)';setTimeout(()=>a.style.filter='',1200)}}});socket.on('notice',t=>{notice=t;alert(t)});socket.on('disconnect',()=>{window.RaceMulti?.disconnect();notice='连接暂时中断，恢复网络后将自动重连'});socket.on('connect',()=>{
+ const invite=new URLSearchParams(location.search).get('room');
+ if(!/^[a-f0-9]{6}$/i.test(invite||''))return;
+ const code=invite.toUpperCase();
+ if(rememberedRoom(code)){
+  emitAck('join',{resume:true,code},false);
+  return;
+ }
+ const identity=PartyIdentity.validateName(localStorage.getItem('clash-room-nickname'));
+ if(identity.name)emitAck('join',{name:identity.name,code},false);
+});home();
