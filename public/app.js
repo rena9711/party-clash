@@ -143,6 +143,30 @@ function playMine(){
 let revealed='';
 function roundResults(r){const ordered=r.results||[];return Array.isArray(r.roundPlayerIds)&&r.roundPlayerIds.length?ordered.filter(p=>r.roundPlayerIds.includes(p.id)):ordered}
 function isMultiplayerRound(r,ordered){return (Array.isArray(r.roundPlayerIds)&&r.roundPlayerIds.length?r.roundPlayerIds.length:ordered.length)>1&&ordered.length>1}
+function showSoloCatBlast(){
+ const blast=document.createElement('div');
+ blast.className='mine-blast mine-detonation room-cat-blast';
+ blast.setAttribute('role','status');
+ blast.innerHTML=MineBoard.face()+'<strong aria-hidden="true">💥</strong><b>引爆炸弹！</b>';
+ document.body.append(blast);
+ window.PartySound?.play('blast');
+ const reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+ setTimeout(()=>blast.remove(),reducedMotion?450:1150);
+}
+function receiveRoom(next){
+ const finished=room?.code===next.code&&room.phase==='playing'&&next.phase==='results';
+ const soloCatBlast=finished&&next.game==='mine'&&next.bomb?.loser&&!isMultiplayerRound(next,roundResults(next));
+ if(finished&&!soloCatBlast)window.PartySound?.play('finish');
+ room=next;
+ if(!myId&&room.players.some(p=>p.id===socket.id))myId=socket.id;
+ if(room.phase!=='playing')stop();
+ if(room.phase!=='results'){
+  document.querySelector('.punishment')?.remove();
+  document.querySelector('.room-cat-blast')?.remove();
+ }
+ showRoom();
+ if(soloCatBlast)showSoloCatBlast();
+}
 function revealLoser(ordered){
  if(!isMultiplayerRound(room,ordered))return;
  const key=room.code+'-'+room.round;
@@ -220,7 +244,7 @@ function bindArena(){let s=local,g=config.game;if($('tap')){const button=$('tap'
 function startLocal(){local={started:false,submitted:false,hits:0,tries:0,best:0,pos:0,base:performance.now(),reaction:0,lane:1,hazard:0,lastHazard:Date.now(),holder:0,lastBomb:Date.now(),note:'',open:[],mine:config.seed%9};if(config.game==='reaction'){local.greenAt=config.startsAt+1200+(config.seed%2500);local.greenPerf=performance.now()+(local.greenAt-Date.now())}}
 socket.on('room-pass-required',message=>window.RoomPass?.feedback(message));
 socket.on('room-closed',()=>{if(room)localStorage.removeItem('clash-room-'+room.code);location.replace('/')});
-socket.on('stack-state',data=>window.StackRoom?.receive(data));socket.on('snake-state',data=>SnakeRoom.receive(data));socket.on('memory-state',data=>MemoryMulti.receive(data));socket.on('race-state',data=>window.RaceMulti?.receive(data));socket.on('room',r=>{const previous=room;if(previous?.code===r.code&&previous?.phase==='playing'&&r.phase==='results')window.PartySound?.play('finish');room=r;if(!myId&&r.players.some(p=>p.id===socket.id))myId=socket.id;if(room.phase!=='playing')stop();if(room.phase!=='results')document.querySelector('.punishment')?.remove();showRoom()});socket.on('game-config',c=>{window.PartySound?.play('start');config=c;startLocal();if(room?.phase==='playing')showRoom()});socket.on('effect',e=>{effect=e;notice=`${e.from} 对你使用 ${e.card}！`;const n=$('notice');if(n){n.style.display='block';n.textContent=notice}if(e.card==='freeze'){const a=$('arena');if(a){a.style.pointerEvents='none';setTimeout(()=>a.style.pointerEvents='',1200)}}if(e.card==='ghost'){const a=$('arena');if(a){a.style.filter='blur(7px)';setTimeout(()=>a.style.filter='',1200)}}});socket.on('notice',t=>{notice=t;alert(t)});socket.on('disconnect',()=>{window.RaceMulti?.disconnect();notice='连接暂时中断，恢复网络后将自动重连'});socket.on('connect',()=>{
+socket.on('stack-state',data=>window.StackRoom?.receive(data));socket.on('snake-state',data=>SnakeRoom.receive(data));socket.on('memory-state',data=>MemoryMulti.receive(data));socket.on('race-state',data=>window.RaceMulti?.receive(data));socket.on('room',receiveRoom);socket.on('game-config',c=>{window.PartySound?.play('start');config=c;startLocal();if(room?.phase==='playing')showRoom()});socket.on('effect',e=>{effect=e;notice=`${e.from} 对你使用 ${e.card}！`;const n=$('notice');if(n){n.style.display='block';n.textContent=notice}if(e.card==='freeze'){const a=$('arena');if(a){a.style.pointerEvents='none';setTimeout(()=>a.style.pointerEvents='',1200)}}if(e.card==='ghost'){const a=$('arena');if(a){a.style.filter='blur(7px)';setTimeout(()=>a.style.filter='',1200)}}});socket.on('notice',t=>{notice=t;alert(t)});socket.on('disconnect',()=>{window.RaceMulti?.disconnect();notice='连接暂时中断，恢复网络后将自动重连'});socket.on('connect',()=>{
  const invite=new URLSearchParams(location.search).get('room');
  if(!/^[a-f0-9]{6}$/i.test(invite||''))return;
  const code=invite.toUpperCase();
