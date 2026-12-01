@@ -119,6 +119,7 @@ test('solo memory prepares, shows four 750 ms cues with 200 ms gaps, and scores 
   };
   const status = {};
   const context = vm.createContext({
+    window: {},
     performance: {now: () => now},
     Math: Object.assign(Object.create(Math), {random: () => .5}),
     document: {querySelectorAll: () => cells},

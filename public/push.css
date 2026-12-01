@@ -1,0 +1,25 @@
+.push-game{max-width:520px;margin:0 auto;padding:12px;color:#fff;box-sizing:border-box}.push-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.push-head h2{margin:6px 0;color:#ffc0df}.push-head b{font-size:24px;font-variant-numeric:tabular-nums}.push-game #push-count{text-align:center;margin:5px 0 10px}.push-game canvas{display:block;width:100%;height:auto;aspect-ratio:1;background:#1c1529;border-radius:16px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}.push-meter{display:flex;justify-content:space-between;margin:12px 0 6px;font-size:13px;color:#d9c4e4}.push-track{height:11px;background:#47364e;border-radius:20px;overflow:hidden}.push-track i{display:block;height:100%;width:0;background:linear-gradient(90deg,#e58fc6,#ffe18d);border-radius:20px}.push-game #push-message{min-height:36px;text-align:center;color:#ffd1e7;font-size:14px;display:grid;place-items:center}.push-rank{display:flex;justify-content:space-between;gap:8px;padding:7px 9px;margin:4px 0;background:#30253d;border-radius:7px;font-size:13px}.push-game .btn{display:block;width:100%;box-sizing:border-box;text-align:center;margin-top:8px;text-decoration:none}.push-rank span:first-child{font-weight:700}.push-rank span:last-child{color:#d5c1df}.push-game .muted{color:#d1bcd9}
+.push-guide {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 370px;
+  margin: 0 auto 12px;
+  padding: 8px 12px 12px;
+  color: #ffcced;
+  background: #24182f;
+  border: 1px solid #694573;
+  border-radius: 16px;
+}
+.push-guide svg { display: block; width: 100%; height: auto; }
+.push-guide-meter > div:first-child {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: 6px;
+  color: #e3cbe9;
+  font-size: 13px;
+}
+.push-guide-meter b { color: #ffe0a0; font-size: 17px; }
+.push-guide-track { height: 9px; background: #503d56; border-radius: 999px; overflow: hidden; }
+.push-guide-track i { display: block; width: 85%; height: 100%; background: #ffd587; border-radius: inherit; }
+.push-guide figcaption { margin-top: 9px; text-align: center; font-size: clamp(12px, 3.5vw, 15px); line-height: 1.4; }
