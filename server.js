@@ -12,7 +12,18 @@ const {createRoomPass}=require('./roomPass');
 // Free beta by default; explicitly enable commercial mode only after approval.
 const roomPass=process.env.PARTY_CLASH_ENABLE_PAYMENTS==='true'?createRoomPass(pool,process.env.ROOM_PASS_MODE):null;
 const Stack=require('./public/stack-core');
-const rooms=new Map(),GAMES=['tap','precision','stack','memory','bomb','mine','race','snake'];
+const Push=require('./public/push-core');
+const rooms=new Map(),GAMES=['tap','precision','stack','memory','bomb','mine','race','push'];
+function broadcastPush(r){io.to(r.code).volatile.emit('push-state',{...Push.snapshot(r.push,Date.now()),round:r.round})}
+function finishPush(r){
+ if(r.phase!=='playing'||r.game!=='push'||!r.push)return;
+ clearInterval(r.pushInterval);r.pushInterval=null;
+ const standings=Push.standings(r.push),humans=standings.filter(p=>!p.bot&&r.players.has(p.id)),points=[100,70,50,30,20,10,5,3,2,1];
+ r.phase='results';r.results=humans.map((p,i)=>{const player=r.players.get(p.id),rank=standings.indexOf(p)+1,earned=points[rank-1]??0;player.value=p.hits;player.submitted=true;player.score+=earned;return {id:p.id,name:p.name,value:p.hits,earned,pushRank:rank,pushLost:humans.length>1&&!p.alive&&r.push.eliminated.find(id=>humans.some(h=>h.id===id))===p.id,pushAlive:p.alive,pushAnimal:p.animal}});
+ emit(r);
+}
+function pushTick(r){if(r.phase!=='playing'||r.game!=='push'||!r.push){clearInterval(r.pushInterval);return}const done=Push.tick(r.push,Date.now());broadcastPush(r);if(done)finishPush(r)}
+
 
 let RaceV3;
 function broadcastRace(r, now = Date.now()) {
@@ -91,11 +102,11 @@ function finishSnake(r){for(const snake of r.snake?.players||[]){const p=r.playe
 
 const rand=(n)=>crypto.randomInt(n),code=()=>crypto.randomBytes(3).toString('hex').toUpperCase();
 const clean=s=>String(s||'Player').trim().slice(0,16).replace(/[<>]/g,'');
-function publicRoom(r){return {code:r.code,host:r.host,roundPlayerIds:r.roundPlayerIds,stackMode:r.stackMode||'race',stack:r.game==='stack'&&r.phase==='playing'?r.stack:undefined,serverNow:Date.now(),passMode:roomPass?.mode,passExpiresAt:paidRoom(r)?r.passExpiresAt:null,phase:r.phase,round:r.round,game:r.game,selectedGame:GAMES.includes(r.selectedGame)?r.selectedGame:'tap',players:[...r.players.values()].map(p=>({id:p.id,name:p.name,character:p.character??null,score:p.score,minePoints:r.game==='mine'?p.value:undefined,ready:p.ready,submitted:p.submitted,online:p.online!==false})),endsAt:r.endsAt,startsAt:r.startsAt,answerAt:r.game==='memory'?r.answerAt:undefined,race:r.game==='race'?{runners:r.race?.runners?.map(p=>({id:p.id,name:p.name}))}:null,bomb:['mine','bomb'].includes(r.game)?bombPublic(r):null,snake:r.game==='snake'?{players:r.snake?.players?.map(p=>({id:p.id,name:p.name}))}:null,log:r.log.slice(-6),results:r.results||[]}}
+function publicRoom(r){return {code:r.code,host:r.host,roundPlayerIds:r.roundPlayerIds,stackMode:r.stackMode||'race',stack:r.game==='stack'&&r.phase==='playing'?r.stack:undefined,serverNow:Date.now(),passMode:roomPass?.mode,passExpiresAt:paidRoom(r)?r.passExpiresAt:null,phase:r.phase,round:r.round,game:r.game,selectedGame:GAMES.includes(r.selectedGame)?r.selectedGame:r.selectedGame==='snake'?'push':'tap',players:[...r.players.values()].map(p=>({id:p.id,name:p.name,character:p.character??null,score:p.score,minePoints:r.game==='mine'?p.value:undefined,ready:p.ready,submitted:p.submitted,online:p.online!==false})),endsAt:r.endsAt,startsAt:r.startsAt,answerAt:r.game==='memory'?r.answerAt:undefined,race:r.game==='race'?{runners:r.race?.runners?.map(p=>({id:p.id,name:p.name}))}:null,bomb:['mine','bomb'].includes(r.game)?bombPublic(r):null,snake:r.game==='snake'?{players:r.snake?.players?.map(p=>({id:p.id,name:p.name}))}:null,log:r.log.slice(-6),results:r.results||[]}}
 function emit(r){io.to(r.code).emit('room',publicRoom(r));saveRoom(r).catch(e=>console.error('Room save failed:',e.message))}
 function onlineCount(r){return [...r.players.values()].filter(p=>p.online!==false).length}
 const paidRoom=r=>Boolean(roomPass && r.passMode===roomPass.mode && r.passExpiresAt>Date.now());
-function roomExpiry(r){clearTimeout(r.expireTimer);r.expireTimer=setTimeout(()=>{if(rooms.get(r.code)!==r)return;clearTimeout(r.timer);for(const interval of [r.raceInterval,r.snakeInterval,r.memoryInterval])clearInterval(interval);rooms.delete(r.code);io.to(r.code).emit('room-closed');for(const id of io.sockets.adapter.rooms.get(r.code)||[]){const peer=io.sockets.sockets.get(id);if(peer){peer.data.room=null;peer.leave(r.code)}}removeRoom(r.code).catch(e=>console.error('Room delete failed:',e.message))},Math.max(0,roomExpiresAt(r)-Date.now()));r.expireTimer.unref?.()}
+function roomExpiry(r){clearTimeout(r.expireTimer);r.expireTimer=setTimeout(()=>{if(rooms.get(r.code)!==r)return;clearTimeout(r.timer);for(const interval of [r.raceInterval,r.snakeInterval,r.memoryInterval,r.pushInterval])clearInterval(interval);rooms.delete(r.code);io.to(r.code).emit('room-closed');for(const id of io.sockets.adapter.rooms.get(r.code)||[]){const peer=io.sockets.sockets.get(id);if(peer){peer.data.room=null;peer.leave(r.code)}}removeRoom(r.code).catch(e=>console.error('Room delete failed:',e.message))},Math.max(0,roomExpiresAt(r)-Date.now()));r.expireTimer.unref?.()}
 app.post('/api/my-rooms',(req,res)=>{res.set('Cache-Control','no-store');const token=validSession(req.body?.session),now=Date.now();if(!token)return res.json({now,rooms:[]});const list=[];for(const r of rooms.values()){const p=[...r.players.values()].find(p=>p.session===token);const expiresAt=roomExpiresAt(r);if(p&&expiresAt>now)list.push({code:r.code,hostName:r.players.get(r.host)?.name||'玩家',owner:p.id===r.host,online:onlineCount(r),expiresAt});}res.json({now,rooms:list.sort((a,b)=>a.expiresAt-b.expiresAt)})});
 function get(socket){const code=socket.data.room;return code&&rooms.get(code)}
 function submit(r,p,value){if(r.phase!=='playing'||p.submitted)return;p.submitted=true;p.value=Math.max(0,Math.min(r.game==='tap'?Number.MAX_SAFE_INTEGER:100,Math.floor(Number(value)||0)));emit(r);if([...r.players.values()].every(x=>x.submitted))finish(r)}
@@ -118,7 +129,7 @@ function finishStack(r){
  emit(r);
 }
 function stackUpdate(r){if(r.stack.finished)return finishStack(r);io.to(r.code).emit('stack-state',{round:r.round,game:r.stack,now:Date.now()})}
-function start(r,game){clearTimeout(r.timer);clearInterval(r.raceInterval);clearInterval(r.snakeInterval);r.game=GAMES.includes(game)?game:'tap';r.round++;r.roundPlayerIds=[...r.players.values()].filter(p=>p.online!==false).map(p=>p.id);r.phase='playing';r.startsAt=Date.now()+3000;r.race=null;r.bomb=['mine','bomb'].includes(r.game)?newBombGame(r):null;if(r.game==='mine'){r.bomb.secret=1+rand(20);r.bomb.picks=0};r.snake=r.game==='snake'?makeSnake(r):null;r.memory=null;r.stack=null;r.endsAt=r.startsAt+(r.game==='snake'?60000:r.game==='bomb'?180000:12000);r.results=[];r.log=[];r.players.forEach(p=>{p.submitted=false;p.value=0;p.correctCells=0;p.ready=false;p.shield=false;p.attackCount=0;p.effects=[]});r.seed=rand(100000);if(r.game==='race'){
+function start(r,game){clearInterval(r.pushInterval);clearTimeout(r.timer);clearInterval(r.raceInterval);clearInterval(r.snakeInterval);r.game=GAMES.includes(game)?game:'tap';r.round++;r.roundPlayerIds=[...r.players.values()].filter(p=>p.online!==false).map(p=>p.id);r.phase='playing';r.startsAt=Date.now()+3000;r.race=null;r.bomb=['mine','bomb'].includes(r.game)?newBombGame(r):null;if(r.game==='mine'){r.bomb.secret=1+rand(20);r.bomb.picks=0};r.snake=null;r.push=r.game==='push'?Push.make([...r.players.values()].filter(p=>p.online!==false),r.startsAt, r.roundPlayerIds.length===1):null;r.memory=null;r.stack=null;r.endsAt=r.startsAt+(r.game==='push'?Push.DURATION:r.game==='bomb'?180000:12000);r.results=[];r.log=[];r.players.forEach(p=>{p.submitted=false;p.value=0;p.correctCells=0;p.ready=false;p.shield=false;p.attackCount=0;p.effects=[]});r.seed=rand(100000);if(r.game==='race'){
   r.race=RaceV3.createRace([...r.players.values()].filter(p=>p.online!==false),r.seed,r.startsAt);
   r.endsAt=r.race.endsAt;
 }if(r.game==='stack'){
@@ -128,7 +139,7 @@ function start(r,game){clearTimeout(r.timer);clearInterval(r.raceInterval);clear
 }if(r.game==='memory'){
   r.memory=MemoryTournament.create([...r.players.values()].filter(p=>p.online!==false).map(p=>p.id));
   nextMemoryTurn(r,Date.now());
-}io.to(r.code).emit('game-config',{game:r.game,startsAt:r.startsAt,answerAt:r.game==='memory'?r.answerAt:undefined,endsAt:r.endsAt,seed:r.seed});emit(r);if(r.game==='stack'){r.timer=setInterval(()=>{if(Stack.tick(r.stack,Date.now()))finishStack(r)},100);return}if(r.game==='memory'){startMemory(r);return}if(r.game==='race'){r.race.nextBroadcast=Date.now()+100;r.raceInterval=setInterval(()=>raceTick(r),25);broadcastRace(r);return}if(r.game==='snake'){r.snakeInterval=setInterval(()=>snakeTick(r),155);io.to(r.code).emit('snake-state',snakeSnapshot(r))}if(r.bomb)return;r.timer=setTimeout(()=>finish(r),r.endsAt-Date.now()+150)}
+}io.to(r.code).emit('game-config',{game:r.game,startsAt:r.startsAt,answerAt:r.game==='memory'?r.answerAt:undefined,endsAt:r.endsAt,seed:r.seed});emit(r);if(r.game==='stack'){r.timer=setInterval(()=>{if(Stack.tick(r.stack,Date.now()))finishStack(r)},100);return}if(r.game==='memory'){startMemory(r);return}if(r.game==='race'){r.race.nextBroadcast=Date.now()+100;r.raceInterval=setInterval(()=>raceTick(r),25);broadcastRace(r);return}if(r.game==='push'){r.pushInterval=setInterval(()=>pushTick(r),50);broadcastPush(r);return}if(r.bomb)return;r.timer=setTimeout(()=>finish(r),r.endsAt-Date.now()+150)}
 function sendMemory(r, now = Date.now()) {
   io.to(r.code).emit('memory-state', MemoryTournament.snapshot(r.memory, now));
 }
@@ -280,6 +291,7 @@ s.on('join',(input,ack)=>{
         player.id=s.id;
         if(!player.body.length&&!player.respawnAt)player.respawnAt=Date.now()+500;
       }
+      if(r.push&&r.phase==='playing')Push.rename(r.push,old.id,s.id);
       if(r.memory&&r.phase==='playing')MemoryTournament.rename(r.memory,old.id,s.id);
       if(r.stack&&r.phase==='playing')Stack.rename(r.stack,old.id,s.id);
       for(const result of r.results||[])if(result.id===old.id)result.id=s.id;
@@ -293,7 +305,7 @@ s.on('join',(input,ack)=>{
   ack?.({ok:true,code:c,id:s.id});
   emit(r);
   if(r.phase==='playing'&&r.game==='memory')s.emit('memory-state',MemoryTournament.snapshot(r.memory,Date.now()));
-  if(r.phase==='playing'&&r.game==='snake')s.emit('snake-state',snakeSnapshot(r));
+  if(r.phase==='playing'&&r.game==='push'&&r.push)s.emit('push-state',{...Push.snapshot(r.push,Date.now()),round:r.round});
   if(r.phase==='playing'&&r.game==='race')s.emit('race-state',RaceV3.snapshotRace(r.race,s.id,Date.now()));
 });
 s.on('room-pass',async(input,ack)=>{
@@ -345,7 +357,7 @@ s.on('leave-room',ack=>{
   }else if(room.host===s.id){
     clearTimeout(room.expireTimer);
     clearTimeout(room.timer);
-    for(const interval of [room.memoryInterval,room.snakeInterval,room.raceInterval])clearInterval(interval);
+    for(const interval of [room.memoryInterval,room.snakeInterval,room.raceInterval,room.pushInterval])clearInterval(interval);
     rooms.delete(room.code);
     s.to(room.code).emit('room-closed');
     for(const peer of io.sockets.adapter.rooms.get(room.code)||[]){
@@ -371,7 +383,7 @@ s.on('stack-drop',({round,seq,pressed}={},ack)=>{const r=get(s);if(!r||r.phase!=
 s.on('start',({game}={})=>{
   const r=get(s);
   if(!r||r.host!==s.id||onlineCount(r)<1||!['lobby','results'].includes(r.phase))return;
-  const chosen=r.selectedGame||game;
+  const chosen=GAMES.includes(r.selectedGame)?r.selectedGame:GAMES.includes(game)?game:'tap';
   if(chosen==='stack'&&r.stackMode==='turn'&&onlineCount(r)<2)return;
   if(chosen==='race'&&[...r.players.values()].some(player=>player.online!==false&&!player.character))return;
   r.phase='rules'; r.selectedGame=chosen; r.players.forEach(p=>p.ready=false); emit(r);
@@ -408,6 +420,12 @@ s.on('tap-count',({count,round}={})=>{
  p.value=Math.max(p.value,count);
 });
 s.on('bomb-guess',({number}={})=>{const r=get(s);if(r&&typeof number==='number')guessBomb(r,s.id,number)});
+s.on('push-dash',(input,ack)=>{
+ const r=get(s),now=Date.now();
+ if(!r||r.phase!=='playing'||r.game!=='push'||!r.push||input?.round!==r.round||r.players.get(s.id)?.online===false){if(typeof ack==='function')ack({ok:false});return}
+ const done=Push.tick(r.push,now);if(done){finishPush(r);if(typeof ack==='function')ack({ok:false});return}
+ const ok=Push.dash(r.push,s.id,input?.x,input?.y,now);if(ok)broadcastPush(r);if(typeof ack==='function')ack({ok});
+});
 s.on('snake-skill',skill=>{
  const r=get(s),p=r?.snake?.players.find(p=>p.id===s.id),now=Date.now();
  if(!p?.body.length||r.phase!=='playing'||r.game!=='snake'||now<r.startsAt||!['ghost','magnet'].includes(skill)||p.cooldowns[skill]>now)return;
@@ -429,8 +447,8 @@ s.on('memory-answer',({attempt,index,cell}={})=>{
    sendMemory(r);
  }
 });
-s.on('submit',({value}={})=>{const r=get(s),p=r?.players.get(s.id);if(!p||r.game==='stack'||r.game==='mine'||r.game==='race'||r.game==='bomb'||r.game==='snake'||r.game==='memory'||Date.now()<r.startsAt-250||Date.now()>r.endsAt+1000)return;submit(r,p,value)});
-s.on('attack',({target,card}={})=>{const r=get(s),p=r?.players.get(s.id),t=r?.players.get(target);if(!r||r.phase!=='playing'||(r.game==='memory'||r.game==='race'||r.game==='stack')||!p||!t||p.id===t.id||p.attackCount>=1||Date.now()<r.startsAt||Date.now()>r.endsAt)return;if(!['freeze','reverse','ghost','steal','shield'].includes(card))return;p.attackCount++;if(card==='shield'){p.shield=true;r.log.push(`${p.name} 启动防护盾`)}else if(t.shield){t.shield=false;s.emit('notice','对方护盾挡住了攻击');r.log.push(`${t.name} 挡住了 ${p.name} 的攻擊`)}else{io.to(t.id).emit('effect',{card,until:Date.now()+1200,from:p.name});if(card==='steal'){p.score+=5;t.score=Math.max(0,t.score-5)}r.log.push(`${p.name} 对 ${t.name} 使用 ${card}`)}emit(r)});
+s.on('submit',({value}={})=>{const r=get(s),p=r?.players.get(s.id);if(!p||r.game==='stack'||r.game==='mine'||r.game==='race'||r.game==='bomb'||r.game==='snake'||r.game==='push'||r.game==='memory'||Date.now()<r.startsAt-250||Date.now()>r.endsAt+1000)return;submit(r,p,value)});
+s.on('attack',({target,card}={})=>{const r=get(s),p=r?.players.get(s.id),t=r?.players.get(target);if(!r||r.phase!=='playing'||(r.game==='memory'||r.game==='race'||r.game==='stack'||r.game==='push')||!p||!t||p.id===t.id||p.attackCount>=1||Date.now()<r.startsAt||Date.now()>r.endsAt)return;if(!['freeze','reverse','ghost','steal','shield'].includes(card))return;p.attackCount++;if(card==='shield'){p.shield=true;r.log.push(`${p.name} 启动防护盾`)}else if(t.shield){t.shield=false;s.emit('notice','对方护盾挡住了攻击');r.log.push(`${t.name} 挡住了 ${p.name} 的攻擊`)}else{io.to(t.id).emit('effect',{card,until:Date.now()+1200,from:p.name});if(card==='steal'){p.score+=5;t.score=Math.max(0,t.score-5)}r.log.push(`${p.name} 对 ${t.name} 使用 ${card}`)}emit(r)});
 s.on('disconnect',()=>{const r=get(s);if(r)markOffline(r,s)});
 });
 
@@ -454,4 +472,4 @@ app.post('/api/challenge/:id/submit',(req,res)=>{const c=db.challenges.find(x=>x
 app.get('/api/rivals/:id',(req,res)=>{const id=req.params.id;if(!sid(id))return res.status(400).json({error:'无效玩家'});const rivals=new Map();for(const m of db.matches){if(m.a!==id&&m.b!==id)continue;const other=m.a===id?m.b:m.a;const x=rivals.get(other)||{id:other,wins:0,losses:0,draws:0,last:0};const a=m.a===id?m.aScore:m.bScore,b=m.a===id?m.bScore:m.aScore;if(a>b)x.wins++;else if(a<b)x.losses++;else x.draws++;x.last=m.at;rivals.set(other,x)}res.json([...rivals.values()].sort((a,b)=>b.last-a.last).map(x=>({...x,name:display(x.id)})))});
 app.get('/api/health',(req,res)=>res.json({ok:true,version:'0.9-room-storage',roomStorage:hasDatabase?'postgres':'memory',roomCount:rooms.size}));
 
-const PORT=process.env.PORT||3000;import('./race-v3-room.mjs').then(core=>{RaceV3=core;return loadSavedRooms(rooms)}).then(()=>roomPass?.init()).then(()=>{for(const r of rooms.values())roomExpiry(r);server.listen(PORT,()=>console.log('Party Clash running on http://localhost:'+PORT))}).catch(err=>{console.error('Persistent room store unavailable:',err);process.exit(1)});
+const PORT=process.env.PORT||3000;import('./race-v3-room.mjs').then(core=>{RaceV3=core;return loadSavedRooms(rooms)}).then(()=>roomPass?.init()).then(()=>{for(const r of rooms.values()){if(r.selectedGame==='snake')r.selectedGame='push';roomExpiry(r);}server.listen(PORT,()=>console.log('Party Clash running on http://localhost:'+PORT))}).catch(err=>{console.error('Persistent room store unavailable:',err);process.exit(1)});
