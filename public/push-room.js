@@ -4,9 +4,42 @@ window.PushRoom=(()=>{
  const safe=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
  const portraits=new Map(),emoji={fox:'🦊',rabbit:'🐰',panda:'🐼',cat:'🐱',frog:'🐸',bear:'🐻',penguin:'🐧',dog:'🐶',lion:'🦁',pig:'🐷'};
  function portrait(id){if(!portraits.has(id)){const im=new Image();im.src='/race-v3/portraits/'+id+'.webp';portraits.set(id,im)}return portraits.get(id)}
+ function guide(){
+  const players=[
+   {animal:'rabbit',x:84,y:74,color:'#a1e0be',label:'玩家3'},
+   {animal:'panda',x:212,y:65,color:'#96c6ff',label:'玩家2'},
+   {animal:'cat',x:224,y:168,color:'#ffdb96',label:'玩家4'},
+   {animal:'fox',x:121,y:151,color:'#ff9dce',label:'你'},
+  ];
+  return `<figure class="push-guide">
+   <svg viewBox="0 0 320 238" role="img" aria-label="粉色虚线表示向后拖拽，黄色箭头表示反方向弹射">
+    <defs>
+     <radialGradient id="push-guide-ring">
+      <stop offset="0" stop-color="#583a61"/><stop offset="1" stop-color="#362541"/>
+     </radialGradient>
+    </defs>
+    <circle cx="160" cy="119" r="113" fill="url(#push-guide-ring)" stroke="#ce95da" stroke-width="2.5"/>
+    <circle cx="160" cy="119" r="79" fill="none" stroke="#ddbae0" stroke-opacity=".33" stroke-dasharray="4 5"/>
+    <path d="M104 171l-30 34" fill="none" stroke="#ff9dce" stroke-width="3" stroke-dasharray="5 5"/>
+    <circle cx="74" cy="205" r="11" fill="#52324f" fill-opacity=".8" stroke="#ff9dce" stroke-dasharray="2 3"/>
+    <path d="M142 130l46-43m-15 2 15-2-2 15" fill="none" stroke="#ffdf8f" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+    ${players.map(({animal,x,y,color,label})=>`<g transform="translate(${x} ${y})">
+     <circle r="22" fill="#28182f" stroke="${color}" stroke-width="${label==='你'?2.7:1.9}"/>
+     <image href="/race-v3/portraits/${animal}.webp" x="-19" y="-20" width="38" height="38"/>
+     <text y="35" text-anchor="middle" fill="#fff" font-size="11">${label}</text>
+    </g>`).join('')}
+    <path transform="translate(63 203)" d="M6 21 1 14c-1-2 1-4 3-3l3 3V3a2 2 0 0 1 4 0v9-2a2 2 0 0 1 4 0v2-1a2 2 0 0 1 4 0v2a2 2 0 0 1 4 0v5l-3 7H9z" fill="#ffcf74" stroke="#6e421d" stroke-width="1.2" stroke-linejoin="round"/>
+   </svg>
+   <div class="push-guide-meter" role="img" aria-label="示例弹射力度 85%">
+    <div><span>弹射力度</span><b>85%</b></div>
+    <div class="push-guide-track"><i></i></div>
+   </div>
+   <figcaption>向后拖拽 · 瞄准对手 · 松手弹射</figcaption>
+  </figure>`;
+ }
  function leave(){if(view){cancelAnimationFrame(view.frame);view=null}}
  function mount(root,opts){
-  leave();root.innerHTML='<section class="push-game"><div class="push-head"><h2>🥊 推推乐</h2><b id="push-time">45s</b><button class="pc-sound-toggle pc-sound-compact" data-pc-sound type="button" aria-label="游戏音效">🔊</button></div><p id="push-count" class="muted">等待游戏开始…</p>'+(opts.solo?'<p id="push-instructions" class="muted">与三位电脑对手对战。按住粉圈里的动物，向后拉再松手。擂台逐渐缩小，掉落后可继续观战。最后留在场上获胜，超时按有效撞击次数排名，同分时离中心更近的玩家排前。</p>':'')+'<canvas id="push-arena" width="640" height="640" aria-label="拖动自己的动物，松手向反方向弹射"></canvas><div class="push-meter"><span>弹射力度</span><b id="push-power">0%</b></div><div class="push-track"><i id="push-fill"></i></div><p id="push-message" role="status">按住自己的动物，往后拉再松手</p><div id="push-ranking"></div>'+(opts.solo?'<button class="btn" id="push-again">开始游戏</button><a class="btn secondary" href="/">返回大厅</a>':'')+'</section>';
+  leave();root.innerHTML='<section class="push-game"><div class="push-head"><h2>🥊 推推乐</h2><b id="push-time">45s</b><button class="pc-sound-toggle pc-sound-compact" data-pc-sound type="button" aria-label="游戏音效">🔊</button></div>'+(opts.solo?'<div id="push-instructions">'+guide()+'</div>':'')+'<div id="push-round"'+(opts.solo?' hidden':'')+'><p id="push-count" class="muted">等待游戏开始…</p><canvas id="push-arena" width="640" height="640" aria-label="拖动自己的动物，松手向反方向弹射"></canvas><div class="push-meter"><span>弹射力度</span><b id="push-power">0%</b></div><div class="push-track"><i id="push-fill"></i></div><p id="push-message" role="status">按住自己的动物，往后拉再松手</p><div id="push-ranking"></div></div>'+(opts.solo?'<button class="btn" id="push-again">开始游戏</button><a class="btn secondary" href="/">返回大厅</a>':'')+'</section>';
   const elements=new Map([...root.querySelectorAll('[id]')].map(el=>[el.id,el]));
   const q=id=>elements.get(id),canvas=q('push-arena'),v=view={...opts,root,canvas,ctx:canvas.getContext('2d'),q,drag:null,seen:0,fx:[],last:performance.now(),display:new Map(),pending:0,state:null,received:0,offset:0,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches};
   const point=e=>{const b=canvas.getBoundingClientRect();return {x:(e.clientX-b.left)*320/b.width,y:(e.clientY-b.top)*320/b.height}};
@@ -35,7 +68,7 @@ window.PushRoom=(()=>{
   if(opts.solo)q('push-again').onclick=()=>startSolo(v);
   v.frame=requestAnimationFrame(t=>paint(v,t));return v;
  }
- function startSolo(v){const now=Date.now();v.game=PushCore.make([{id:v.myId,name:'你',character:'fox'}],now+1000,true);v.seen=0;v.fx=[];v.display.clear();v.drag=null;v.pending=0;v.q('push-instructions').hidden=true;accept(v,PushCore.snapshot(v.game,now));v.q('push-again').disabled=true;v.q('push-again').textContent='游戏进行中…';window.PartySound?.play('start')}
+ function startSolo(v){const now=Date.now();v.game=PushCore.make([{id:v.myId,name:'你',character:'fox'}],now+1000,true);v.seen=0;v.fx=[];v.display.clear();v.drag=null;v.pending=0;v.q('push-instructions').hidden=true;v.q('push-round').hidden=false;accept(v,PushCore.snapshot(v.game,now));v.q('push-again').disabled=true;v.q('push-again').textContent='游戏进行中…';window.PartySound?.play('start')}
  function accept(v,s){
   if(!s)return;
   const received=performance.now();
@@ -125,5 +158,5 @@ window.PushRoom=(()=>{
  }
  function receive(s){if(view&&!view.solo&&view.round===s?.round&&view.code===s.code)accept(view,s)}
  function solo(root){const v=mount(root,{myId:'solo',solo:true});const g=PushCore.make([{id:'solo',name:'你',character:'fox'}],Date.now()+3600000,true);accept(v,PushCore.snapshot(g,Date.now()));v.q('push-message').textContent='向后拖动自己的动物，松手弹射';}
- return {enter,receive,leave,solo};
+ return {enter,receive,leave,solo,guide};
 })();

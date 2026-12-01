@@ -117,13 +117,12 @@ const rules={
  memory:'记住格子闪亮的顺序。看到“开始作答”后，按相同顺序点击。',
  bomb:'随机选一人先猜，之后轮流猜。只能选两个边界之间的整数，猜中炸弹就输。',
  mine:'20 只小猫里有一只会炸毛。每按一只得 10 分，至少按一次才能传给下一位。引爆的人接受惩罚，积分保留。',
- race:'左右移动躲避障碍，跳过跨栏并收集星星。进入赛道后可开启体感。',
- push:'按住自己的动物，向后拖拽瞄准，松手向反方向弹射。拖得越远力度越大；擂台会缩小，掉下去即淘汰。最后留在擂台上获胜。第一位掉落的玩家输；45秒仍有多人在场按有效撞击次数排名，同分时离中心更近的玩家排前。若无人掉落则排名最后的玩家输。'
+ race:'左右移动躲避障碍，跳过跨栏并收集星星。进入赛道后可开启体感。'
 };
 function showRules(){document.getElementById('stack-mode-dialog')?.remove();
  const players=room.players.filter(p=>p.online!==false);
  const ready=players.find(p=>p.id===myId)?.ready;
- const intro=choice==='stack'&&window.StackGuide?window.StackGuide.markup(room.stackMode==='turn'?'turn':'race'):'<h2>'+games.find(g=>g[0]===choice)[2]+'</h2><p>'+rules[choice]+'</p>';
+ const intro=choice==='push'?'<h2>🥊 推推乐</h2>'+PushRoom.guide():choice==='stack'&&window.StackGuide?window.StackGuide.markup(room.stackMode==='turn'?'turn':'race'):'<h2>'+games.find(g=>g[0]===choice)[2]+'</h2><p>'+rules[choice]+'</p>';
  wrap('<section class="panel center">'+intro+'<button class="btn" id="confirm-start" '+(ready?'disabled':'')+'>'+(ready?'等待其他玩家':choice==='stack'?'我明白了，开始':'开始')+'</button><p>'+players.filter(p=>p.ready).length+' / '+players.length+' 人已准备</p></section><button class="btn secondary" id="leave-room">离开房间</button>');
  $('confirm-start').onclick=()=>socket.emit('rules-ready',{round:room.round});
  $('leave-room').onclick=leaveRoom;
