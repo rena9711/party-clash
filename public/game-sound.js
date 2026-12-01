@@ -47,20 +47,32 @@
     if (performance.now() - cue.at < 450) play(cue.kind);
   }
 
-  function unlock() {
+  function unlock(fromGesture = false) {
     if (!enabled || document.hidden) return;
-    if (parentSound) { parentSound.unlock(); return; }
+    if (parentSound) { parentSound.unlock(fromGesture); return; }
     try {
-      if (!audio) {
+      // Safari can leave an interrupted context stuck even after resume().
+      if (!audio || audio.state === 'closed' || (fromGesture && audio.state === 'interrupted')) {
+        if (!fromGesture) return;
         const Audio = window.AudioContext || window.webkitAudioContext;
         if (!Audio) return;
+        if (audio && audio.state !== 'closed') audio.close().catch(() => {});
         audio = new Audio();
+        voices = 0;
+        lastTap = -Infinity;
         output = audio.createGain();
         output.gain.value = .78;
         output.connect(audio.destination);
         audio.addEventListener('statechange', flush);
+        // Start the audio graph within the trusted input event.
+        const silence = audio.createBufferSource();
+        silence.buffer = audio.createBuffer(1, 1, audio.sampleRate);
+        silence.connect(output);
+        silence.onended = () => silence.disconnect();
+        silence.start();
       }
-      if (audio.state !== 'running') audio.resume().then(flush, () => {});
+      if (audio.state === 'running') flush();
+      else audio.resume().then(flush, () => {});
     } catch {}
   }
 
@@ -72,6 +84,7 @@
       return;
     }
 
+    const context = audio;
     const now = audio.currentTime;
     if (kind === 'speed') {
       if (now - lastTap < .045) return;
@@ -89,7 +102,11 @@
       gain.gain.exponentialRampToValueAtTime(.0001, from + duration);
       oscillator.connect(gain);
       gain.connect(output);
-      oscillator.onended = () => { voices--; oscillator.disconnect(); gain.disconnect(); };
+      oscillator.onended = () => {
+        if (audio === context) voices--;
+        oscillator.disconnect();
+        gain.disconnect();
+      };
       oscillator.start(from);
       oscillator.stop(from + duration + .01);
       voices++;
@@ -103,7 +120,10 @@
     sync();
   }
 
-  const onGesture = event => { if (event.isTrusted) unlock(); };
+  const onGesture = event => {
+    if (!event.isTrusted || (event.type === 'pointerdown' && event.pointerType !== 'mouse')) return;
+    unlock(true);
+  };
   for (const type of ['pointerdown', 'pointerup', 'touchend', 'keydown', 'click']) {
     document.addEventListener(type, onGesture, { capture: true, passive: true });
   }
@@ -112,8 +132,10 @@
     setEnabled(!enabled);
     parentSound?.setEnabled(enabled);
     try { localStorage.setItem(key, enabled ? 'on' : 'off'); } catch {}
-    if (enabled) { unlock(); play('normal'); }
+    if (enabled) { unlock(event.isTrusted); play('normal'); }
   }, true);
+  document.addEventListener('visibilitychange', () => unlock());
+  window.addEventListener('pageshow', () => unlock());
   window.addEventListener('storage', event => { if (event.key === key) setEnabled(event.newValue !== 'off'); });
   new MutationObserver(records => {
     if (records.some(record => [...record.addedNodes].some(node =>
