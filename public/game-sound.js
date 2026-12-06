@@ -4,6 +4,8 @@
 
   const key = 'party-clash-sound';
   const tones = {
+    'chat-pop': [[620,.035,'sine']],
+    'gomoku-surrender': [[500,.10,'triangle'],[360,.14,'triangle',.11],[190,.23,'sine',.24]],
     'gomoku-stone': [[520,.032,'triangle'],[860,.055,'sine',.023]],
     speed: [[780, .045, 'triangle']],
     precision: [[620, .065, 'triangle'], [930, .08, 'sine', .04]],

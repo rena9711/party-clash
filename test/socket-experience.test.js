@@ -388,6 +388,19 @@ test('Gomoku host selection, spectators, reconnect, win, color swap, and resigna
   return r;
  }
  const first=await begin(), color=first.gomoku.players.map(id=>id===a.id?a:b);
+ const incoming=until(a.socket,'room-chat-message',dto=>dto.code===code);
+ const send=(p,kind,text)=>p.socket.timeout(3000).emitWithAck('room-chat-send',{code,kind,text});
+ assert.equal((await send(c,'text','观战 Hello 🔥')).ok,true);
+ assert.equal((await incoming).message.name,c.name);
+ assert.match((await send(c,'emoji','👏')).error,/1 秒/);
+ assert.match((await send(a,'text','<script>alert(1)</script>')).error,/字符/);
+ assert.equal((await send(a,'emoji','🤝')).ok,true);
+ const outsider=await player('房间外');
+ assert.match((await send(outsider,'text','外部消息')).error,/无法/);
+ const chatHistory=await b.socket.timeout(3000).emitWithAck('room-chat-history',{code});
+ assert.deepEqual(chatHistory.messages.map(m=>m.text),['观战 Hello 🔥','🤝']);
+ assert.ok(chatHistory.authors.every(p=>!('session' in p)));
+
  async function put(p,cell,moves=state.gomoku.moves){
   return p.socket.timeout(3000).emitWithAck('gomoku-move',{round:state.round,moves,cell});
  }
@@ -425,9 +438,15 @@ test('Gomoku host selection, spectators, reconnect, win, color swap, and resigna
  const second=await begin();
  assert.equal(second.gomoku.players[0],color[1].id);
  assert.equal((await c.socket.timeout(3000).emitWithAck('gomoku-resign',{round:second.round})).ok,false);
+ const effect=until(c.socket,'room',r=>r.round===second.round&&r.phase==='playing'&&r.gomokuSurrender);
  const resigned=until(a.socket,'room',r=>r.round===second.round&&r.phase==='results');
  assert.equal((await color[0].socket.timeout(3000).emitWithAck('gomoku-resign',{round:second.round})).ok,true);
- assert.equal((await resigned).gomoku.result.reason,'resign');
+ const animated=await effect;
+ assert.equal(animated.gomokuSurrender.end-animated.gomokuSurrender.start,2400);
+ assert.equal(animated.gomoku.result.reason,'resign');
+ const settled=await resigned;
+ assert.deepEqual(settled.gomoku.board,animated.gomoku.board);
+ assert.deepEqual(settled.gomoku.result,animated.gomoku.result);
  const third=await begin();
  assert.equal(third.endsAt,null);
  assert.equal('deadline' in third.gomoku,false);
@@ -435,7 +454,9 @@ test('Gomoku host selection, spectators, reconnect, win, color swap, and resigna
  assert.equal(state.phase,'playing');
  const black=[a,b].find(p=>p.id===third.gomoku.players[0]);
  assert.equal((await put(black,112)).ok,true);
+ const thirdResult=until(a.socket,'room',r=>r.round===third.round&&r.phase==='results');
  assert.equal((await black.socket.timeout(3000).emitWithAck('gomoku-resign',{round:third.round})).ok,true);
+ await thirdResult;
  const ranks=await (await fetch(origin+'/api/leaderboard?game=gomoku')).json();
  assert.equal(ranks.length,2);
  const history=async p=>(await fetch(origin+'/api/gomoku/history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:p.session})})).json();

@@ -13,6 +13,8 @@ const {createRoomPass}=require('./roomPass');
 const roomPass=process.env.PARTY_CLASH_ENABLE_PAYMENTS==='true'?createRoomPass(pool,process.env.ROOM_PASS_MODE):null;
 const Stack=require('./public/stack-core');
 const Gomoku=require('./public/gomoku-core');
+const {surrender:surrenderLines}=require('./public/room-chat-core');
+const chat=require('./room-chat').createRoomChat();
 const Push=require('./public/push-core');
 const rooms=new Map(),GAMES=['tap','precision','stack','memory','bomb','mine','race','push','gomoku'];
 function gomokuPlayers(r){
@@ -35,8 +37,18 @@ function startGomoku(r){
  r.startsAt=Date.now();
  r.endsAt=null;
  r.gomoku=Gomoku.create(r.roundPlayerIds);
+ r.gomokuSurrender=null;
 }
-function updateGomoku(r){
+function updateGomoku(r,settle=false){
+ if(r.gomoku.result?.reason==='resign'&&!settle){
+  const start=Date.now()+120;
+  r.gomokuSurrender={start,end:start+2400,line:surrenderLines[rand(surrenderLines.length)]};
+  io.to(r.code).emit('room',publicRoom(r));
+  r.timer=setTimeout(()=>{
+   if(rooms.get(r.code)===r&&r.phase==='playing'&&r.game==='gomoku')updateGomoku(r,true);
+  },Math.max(0,r.gomokuSurrender.end-Date.now()));
+  return;
+ }
  if(!r.gomoku.result){
   io.to(r.code).emit('room',publicRoom(r));return;
  }
@@ -161,7 +173,7 @@ function finishSnake(r){for(const snake of r.snake?.players||[]){const p=r.playe
 
 const rand=(n)=>crypto.randomInt(n),code=()=>crypto.randomBytes(3).toString('hex').toUpperCase();
 const clean=s=>String(s||'Player').trim().slice(0,16).replace(/[<>]/g,'');
-function publicRoom(r){return {code:r.code,host:r.host,gomokuSelection:r.selectedGame==='gomoku'?gomokuPlayers(r):undefined,gomoku:r.game==='gomoku'?r.gomoku:undefined,roundPlayerIds:r.roundPlayerIds,stackMode:r.stackMode||'race',stack:r.game==='stack'&&r.phase==='playing'?r.stack:undefined,serverNow:Date.now(),passMode:roomPass?.mode,passExpiresAt:paidRoom(r)?r.passExpiresAt:null,phase:r.phase,round:r.round,game:r.game,selectedGame:GAMES.includes(r.selectedGame)?r.selectedGame:r.selectedGame==='snake'?'push':'tap',players:[...r.players.values()].map(p=>({id:p.id,name:p.name,character:p.character??null,score:p.score,minePoints:r.game==='mine'?p.value:undefined,ready:p.ready,submitted:p.submitted,online:p.online!==false})),endsAt:r.endsAt,startsAt:r.startsAt,answerAt:r.game==='memory'?r.answerAt:undefined,race:r.game==='race'?{runners:r.race?.runners?.map(p=>({id:p.id,name:p.name}))}:null,bomb:['mine','bomb'].includes(r.game)?bombPublic(r):null,snake:r.game==='snake'?{players:r.snake?.players?.map(p=>({id:p.id,name:p.name}))}:null,log:r.log.slice(-6),results:r.results||[]}}
+function publicRoom(r){return {code:r.code,host:r.host,gomokuSelection:r.selectedGame==='gomoku'?gomokuPlayers(r):undefined,gomoku:r.game==='gomoku'?r.gomoku:undefined,gomokuSurrender:r.game==='gomoku'?r.gomokuSurrender:undefined,roundPlayerIds:r.roundPlayerIds,stackMode:r.stackMode||'race',stack:r.game==='stack'&&r.phase==='playing'?r.stack:undefined,serverNow:Date.now(),passMode:roomPass?.mode,passExpiresAt:paidRoom(r)?r.passExpiresAt:null,phase:r.phase,round:r.round,game:r.game,selectedGame:GAMES.includes(r.selectedGame)?r.selectedGame:r.selectedGame==='snake'?'push':'tap',players:[...r.players.values()].map(p=>({id:p.id,name:p.name,character:p.character??null,score:p.score,minePoints:r.game==='mine'?p.value:undefined,ready:p.ready,submitted:p.submitted,online:p.online!==false})),endsAt:r.endsAt,startsAt:r.startsAt,answerAt:r.game==='memory'?r.answerAt:undefined,race:r.game==='race'?{runners:r.race?.runners?.map(p=>({id:p.id,name:p.name}))}:null,bomb:['mine','bomb'].includes(r.game)?bombPublic(r):null,snake:r.game==='snake'?{players:r.snake?.players?.map(p=>({id:p.id,name:p.name}))}:null,log:r.log.slice(-6),results:r.results||[]}}
 function emit(r){io.to(r.code).emit('room',publicRoom(r));saveRoom(r).catch(e=>console.error('Room save failed:',e.message))}
 function onlineCount(r){return [...r.players.values()].filter(p=>p.online!==false).length}
 const paidRoom=r=>Boolean(roomPass && r.passMode===roomPass.mode && r.passExpiresAt>Date.now());
@@ -450,6 +462,28 @@ s.on('gomoku-select',(ids)=>{
  if(!r||r.host!==s.id||!['lobby','results'].includes(r.phase)||r.selectedGame!=='gomoku'||
     !Array.isArray(ids)||ids.length!==2||ids[0]===ids[1]||!ids.every(id=>r.players.get(id)?.online!==false&&r.players.has(id)))return;
  r.gomokuSelection=ids;emit(r);
+});
+function gomokuChatRoom(socket,input){
+ const room=get(socket),player=room?.players.get(socket.id);
+ if(!player||player.online===false||input?.code!==room.code||room.game!=='gomoku'||
+   !['playing','results'].includes(room.phase))return null;
+ return {room,player};
+}
+s.on('room-chat-history',(input,ack)=>{
+ if(typeof ack!=='function')return;
+ const context=gomokuChatRoom(s,input);
+ if(!context)return ack({error:'当前无法查看此房间聊天。'});
+ const {room}=context;
+ ack({...chat.snapshot(room,[...room.players.values()]),serverNow:Date.now()});
+});
+s.on('room-chat-send',(input,ack)=>{
+ const reply=typeof ack==='function'?ack:()=>{};
+ const context=gomokuChatRoom(s,input);
+ if(!context)return reply({error:'当前无法在此房间发言。'});
+ const {room,player}=context;
+ const result=chat.send(room,player,input);
+ if(result.message)io.to(room.code).emit('room-chat-message',{code:room.code,message:result.message});
+ reply(result.message?{ok:true}:result);
 });
 for(const action of ['move','resign'])s.on('gomoku-'+action,(input,ack)=>{
  const reply=typeof ack==='function'?ack:()=>{};
