@@ -12,8 +12,49 @@ const {createRoomPass}=require('./roomPass');
 // Free beta by default; explicitly enable commercial mode only after approval.
 const roomPass=process.env.PARTY_CLASH_ENABLE_PAYMENTS==='true'?createRoomPass(pool,process.env.ROOM_PASS_MODE):null;
 const Stack=require('./public/stack-core');
+const Gomoku=require('./public/gomoku-core');
 const Push=require('./public/push-core');
-const rooms=new Map(),GAMES=['tap','precision','stack','memory','bomb','mine','race','push'];
+const rooms=new Map(),GAMES=['tap','precision','stack','memory','bomb','mine','race','push','gomoku'];
+function gomokuPlayers(r){
+ const online=[...r.players.values()].filter(p=>p.online!==false).map(p=>p.id);
+ if(r.phase==='rules'&&r.gomokuParticipants)return r.gomokuParticipants.every(id=>online.includes(id))?r.gomokuParticipants:[];
+ if(online.length===2)return online;
+ const selected=r.gomokuSelection||[];
+ return online.length>2&&selected.length===2&&selected.every(id=>online.includes(id))?selected:[];
+}
+function startGomoku(r){
+ const ids=r.gomokuParticipants||[];
+ r.gomokuParticipants=null;
+ if(ids.length!==2){r.phase='lobby';emit(r);return}
+ const previous=r.gomokuColors;
+ const identities=ids.map(id=>r.players.get(id).session||id);
+ const same=previous&&identities.every(id=>previous.includes(id));
+ const black=same?identities.indexOf(previous[1]):rand(2);
+ r.gomokuColors=[identities[black],identities[1-black]];
+ r.roundPlayerIds=[ids[black],ids[1-black]];
+ r.gomoku=Gomoku.create(r.roundPlayerIds,r.startsAt);
+ r.endsAt=r.gomoku.deadline;
+}
+function updateGomoku(r){
+ clearTimeout(r.timer);
+ r.endsAt=r.gomoku.deadline;
+ if(!r.gomoku.result){
+  r.timer=setTimeout(()=>{if(r.phase==='playing'&&r.game==='gomoku'){Gomoku.tick(r.gomoku,Date.now());updateGomoku(r)}},Math.max(1,r.endsAt-Date.now()));
+  io.to(r.code).emit('room',publicRoom(r));return;
+ }
+ const {winner,reason}=r.gomoku.result;
+ const ordered=winner?[winner,3-winner]:[1,2];
+ r.phase='results';
+ r.results=ordered.flatMap(color=>{
+   const id=r.gomoku.players[color-1],p=r.players.get(id);
+   if(!p)return [];
+   const earned=winner?(color===winner?100:0):50;
+   p.score+=earned;p.value=earned;p.submitted=true;
+   return [{id,name:p.name,value:earned,earned,gomokuColor:color,gomokuLost:!!winner&&color!==winner,gomokuReason:reason}];
+ });
+ recordGameScores(r,'gomoku');
+ emit(r);
+}
 function pushSnapshot(r){return {...Push.snapshot(r.push,Date.now()),code:r.code,round:r.round}}
 function broadcastPush(r,final=false){
  const peers=io.to(r.code);
@@ -122,7 +163,7 @@ function finishSnake(r){for(const snake of r.snake?.players||[]){const p=r.playe
 
 const rand=(n)=>crypto.randomInt(n),code=()=>crypto.randomBytes(3).toString('hex').toUpperCase();
 const clean=s=>String(s||'Player').trim().slice(0,16).replace(/[<>]/g,'');
-function publicRoom(r){return {code:r.code,host:r.host,roundPlayerIds:r.roundPlayerIds,stackMode:r.stackMode||'race',stack:r.game==='stack'&&r.phase==='playing'?r.stack:undefined,serverNow:Date.now(),passMode:roomPass?.mode,passExpiresAt:paidRoom(r)?r.passExpiresAt:null,phase:r.phase,round:r.round,game:r.game,selectedGame:GAMES.includes(r.selectedGame)?r.selectedGame:r.selectedGame==='snake'?'push':'tap',players:[...r.players.values()].map(p=>({id:p.id,name:p.name,character:p.character??null,score:p.score,minePoints:r.game==='mine'?p.value:undefined,ready:p.ready,submitted:p.submitted,online:p.online!==false})),endsAt:r.endsAt,startsAt:r.startsAt,answerAt:r.game==='memory'?r.answerAt:undefined,race:r.game==='race'?{runners:r.race?.runners?.map(p=>({id:p.id,name:p.name}))}:null,bomb:['mine','bomb'].includes(r.game)?bombPublic(r):null,snake:r.game==='snake'?{players:r.snake?.players?.map(p=>({id:p.id,name:p.name}))}:null,log:r.log.slice(-6),results:r.results||[]}}
+function publicRoom(r){return {code:r.code,host:r.host,gomokuSelection:r.selectedGame==='gomoku'?gomokuPlayers(r):undefined,gomoku:r.game==='gomoku'?r.gomoku:undefined,roundPlayerIds:r.roundPlayerIds,stackMode:r.stackMode||'race',stack:r.game==='stack'&&r.phase==='playing'?r.stack:undefined,serverNow:Date.now(),passMode:roomPass?.mode,passExpiresAt:paidRoom(r)?r.passExpiresAt:null,phase:r.phase,round:r.round,game:r.game,selectedGame:GAMES.includes(r.selectedGame)?r.selectedGame:r.selectedGame==='snake'?'push':'tap',players:[...r.players.values()].map(p=>({id:p.id,name:p.name,character:p.character??null,score:p.score,minePoints:r.game==='mine'?p.value:undefined,ready:p.ready,submitted:p.submitted,online:p.online!==false})),endsAt:r.endsAt,startsAt:r.startsAt,answerAt:r.game==='memory'?r.answerAt:undefined,race:r.game==='race'?{runners:r.race?.runners?.map(p=>({id:p.id,name:p.name}))}:null,bomb:['mine','bomb'].includes(r.game)?bombPublic(r):null,snake:r.game==='snake'?{players:r.snake?.players?.map(p=>({id:p.id,name:p.name}))}:null,log:r.log.slice(-6),results:r.results||[]}}
 function emit(r){io.to(r.code).emit('room',publicRoom(r));saveRoom(r).catch(e=>console.error('Room save failed:',e.message))}
 function onlineCount(r){return [...r.players.values()].filter(p=>p.online!==false).length}
 const paidRoom=r=>Boolean(roomPass && r.passMode===roomPass.mode && r.passExpiresAt>Date.now());
@@ -159,7 +200,7 @@ function start(r,game){clearInterval(r.pushInterval);clearTimeout(r.timer);clear
 }if(r.game==='memory'){
   r.memory=MemoryTournament.create([...r.players.values()].filter(p=>p.online!==false).map(p=>p.id));
   nextMemoryTurn(r,Date.now());
-}io.to(r.code).emit('game-config',{game:r.game,startsAt:r.startsAt,answerAt:r.game==='memory'?r.answerAt:undefined,endsAt:r.endsAt,seed:r.seed});emit(r);if(r.game==='stack'){r.timer=setInterval(()=>{if(Stack.tick(r.stack,Date.now()))finishStack(r)},100);return}if(r.game==='memory'){startMemory(r);return}if(r.game==='race'){r.race.nextBroadcast=Date.now()+100;r.raceInterval=setInterval(()=>raceTick(r),25);broadcastRace(r);return}if(r.game==='push'){r.pushInterval=setInterval(()=>pushTick(r),50);broadcastPush(r);return}if(r.bomb)return;r.timer=setTimeout(()=>finish(r),r.endsAt-Date.now()+150)}
+}if(r.game==='gomoku'){startGomoku(r);if(r.phase!=='playing')return;}io.to(r.code).emit('game-config',{game:r.game,startsAt:r.startsAt,answerAt:r.game==='memory'?r.answerAt:undefined,endsAt:r.endsAt,seed:r.seed});emit(r);if(r.game==='gomoku'){updateGomoku(r);return}if(r.game==='stack'){r.timer=setInterval(()=>{if(Stack.tick(r.stack,Date.now()))finishStack(r)},100);return}if(r.game==='memory'){startMemory(r);return}if(r.game==='race'){r.race.nextBroadcast=Date.now()+100;r.raceInterval=setInterval(()=>raceTick(r),25);broadcastRace(r);return}if(r.game==='push'){r.pushInterval=setInterval(()=>pushTick(r),50);broadcastPush(r);return}if(r.bomb)return;r.timer=setTimeout(()=>finish(r),r.endsAt-Date.now()+150)}
 function sendMemory(r, now = Date.now()) {
   io.to(r.code).emit('memory-state', MemoryTournament.snapshot(r.memory, now));
 }
@@ -198,7 +239,12 @@ function startMemory(r) {
 }
 
 async function startWhenReady(r){
-  const active=[...r.players.values()].filter(p=>p.online!==false);
+  let active=[...r.players.values()].filter(p=>p.online!==false);
+  if(r.phase==='rules'&&r.selectedGame==='gomoku'){
+    const ids=gomokuPlayers(r);
+    if(ids.length!==2){r.phase='lobby';emit(r);return}
+    active=active.filter(p=>ids.includes(p.id));
+  }
   if(r.phase!=='rules'||!active.length||!active.every(p=>p.ready)||r.checkingPass)return;
   if(r.selectedGame==='stack'&&r.stackMode==='turn'&&active.length<2){r.phase='lobby';emit(r);return}
   if(!roomPass||paidRoom(r))return start(r,r.selectedGame);
@@ -311,6 +357,9 @@ s.on('join',(input,ack)=>{
         player.id=s.id;
         if(!player.body.length&&!player.respawnAt)player.respawnAt=Date.now()+500;
       }
+      if(r.gomokuParticipants)r.gomokuParticipants=r.gomokuParticipants.map(id=>id===old.id?s.id:id);
+      if(r.gomokuSelection)r.gomokuSelection=r.gomokuSelection.map(id=>id===old.id?s.id:id);
+      if(r.gomoku)r.gomoku.players=r.gomoku.players.map(id=>id===old.id?s.id:id);
       if(r.push&&r.phase==='playing')Push.rename(r.push,old.id,s.id);
       if(r.memory&&r.phase==='playing')MemoryTournament.rename(r.memory,old.id,s.id);
       if(r.stack&&r.phase==='playing')Stack.rename(r.stack,old.id,s.id);
@@ -398,6 +447,23 @@ s.on('leave-room',ack=>{
   ack?.({ok:true});
 });
 s.on('select-game',({game,mode}={})=>{const r=get(s);if(r&&r.host===s.id&&['lobby','results'].includes(r.phase)&&GAMES.includes(game)){r.selectedGame=game;if(game==='stack'&&['race','turn'].includes(mode))r.stackMode=mode;emit(r)}});
+s.on('gomoku-select',(ids)=>{
+ const r=get(s);
+ if(!r||r.host!==s.id||!['lobby','results'].includes(r.phase)||r.selectedGame!=='gomoku'||
+    !Array.isArray(ids)||ids.length!==2||ids[0]===ids[1]||!ids.every(id=>r.players.get(id)?.online!==false&&r.players.has(id)))return;
+ r.gomokuSelection=ids;emit(r);
+});
+for(const action of ['move','resign'])s.on('gomoku-'+action,(input,ack)=>{
+ const reply=typeof ack==='function'?ack:()=>{};
+ const r=get(s),g=r?.gomoku;
+ if(!g||r.game!=='gomoku'||r.phase!=='playing'||input?.round!==r.round||
+    !g.players.includes(s.id)||r.players.get(s.id)?.online===false)return reply({ok:false});
+ const now=Date.now();
+ if(Gomoku.tick(g,now)){updateGomoku(r);return reply({ok:false})}
+ const ok=action==='move'?(input.moves===g.moves&&Gomoku.move(g,s.id,input.cell,now)):Gomoku.resign(g,s.id,now);
+ if(ok)updateGomoku(r);
+ reply({ok});
+});
 s.on('stack-mode',({mode}={})=>{const r=get(s);if(r&&r.host===s.id&&['lobby','results'].includes(r.phase)&&r.selectedGame==='stack'&&['race','turn'].includes(mode)){r.stackMode=mode;emit(r)}});
 s.on('stack-drop',({round,seq,pressed}={},ack)=>{const r=get(s);if(!r||r.phase!=='playing'||r.game!=='stack'||r.round!==round)return ack?.({ok:false});const now=Date.now();if(Stack.tick(r.stack,now)){finishStack(r);return ack?.({ok:false})}const ok=Stack.act(r.stack,s.id,seq,now,pressed);ack?.({ok,game:r.stack});if(ok)stackUpdate(r)});
 s.on('start',({game}={})=>{
@@ -405,12 +471,18 @@ s.on('start',({game}={})=>{
   if(!r||r.host!==s.id||onlineCount(r)<1||!['lobby','results'].includes(r.phase))return;
   const chosen=GAMES.includes(r.selectedGame)?r.selectedGame:GAMES.includes(game)?game:'tap';
   if(chosen==='stack'&&r.stackMode==='turn'&&onlineCount(r)<2)return;
+  if(chosen==='gomoku'){
+   const ids=gomokuPlayers(r);
+   if(ids.length!==2)return;
+   r.gomokuParticipants=ids;
+  }
   if(chosen==='race'&&[...r.players.values()].some(player=>player.online!==false&&!player.character))return;
   r.phase='rules'; r.selectedGame=chosen; r.players.forEach(p=>p.ready=false); emit(r);
 });
 s.on('rules-ready',({round}={})=>{
   const r=get(s);
   if(r?.phase!=='rules'||r.round!==round)return;
+  if(r.selectedGame==='gomoku'&&!gomokuPlayers(r).includes(s.id))return;
   r.players.get(s.id).ready=true;
   emit(r);startWhenReady(r);
 });
@@ -470,8 +542,8 @@ s.on('memory-answer',({attempt,index,cell}={})=>{
    sendMemory(r);
  }
 });
-s.on('submit',({value}={})=>{const r=get(s),p=r?.players.get(s.id);if(!p||r.game==='stack'||r.game==='mine'||r.game==='race'||r.game==='bomb'||r.game==='snake'||r.game==='push'||r.game==='memory'||Date.now()<r.startsAt-250||Date.now()>r.endsAt+1000)return;submit(r,p,value)});
-s.on('attack',({target,card}={})=>{const r=get(s),p=r?.players.get(s.id),t=r?.players.get(target);if(!r||r.phase!=='playing'||(r.game==='memory'||r.game==='race'||r.game==='stack'||r.game==='push')||!p||!t||p.id===t.id||p.attackCount>=1||Date.now()<r.startsAt||Date.now()>r.endsAt)return;if(!['freeze','reverse','ghost','steal','shield'].includes(card))return;p.attackCount++;if(card==='shield'){p.shield=true;r.log.push(`${p.name} 启动防护盾`)}else if(t.shield){t.shield=false;s.emit('notice','对方护盾挡住了攻击');r.log.push(`${t.name} 挡住了 ${p.name} 的攻擊`)}else{io.to(t.id).emit('effect',{card,until:Date.now()+1200,from:p.name});if(card==='steal'){p.score+=5;t.score=Math.max(0,t.score-5)}r.log.push(`${p.name} 对 ${t.name} 使用 ${card}`)}emit(r)});
+s.on('submit',({value}={})=>{const r=get(s),p=r?.players.get(s.id);if(!p||r.game==='stack'||r.game==='mine'||r.game==='race'||r.game==='bomb'||r.game==='snake'||r.game==='push'||r.game==='gomoku'||r.game==='memory'||Date.now()<r.startsAt-250||Date.now()>r.endsAt+1000)return;submit(r,p,value)});
+s.on('attack',({target,card}={})=>{const r=get(s),p=r?.players.get(s.id),t=r?.players.get(target);if(!r||r.phase!=='playing'||(r.game==='memory'||r.game==='race'||r.game==='stack'||r.game==='push'||r.game==='gomoku')||!p||!t||p.id===t.id||p.attackCount>=1||Date.now()<r.startsAt||Date.now()>r.endsAt)return;if(!['freeze','reverse','ghost','steal','shield'].includes(card))return;p.attackCount++;if(card==='shield'){p.shield=true;r.log.push(`${p.name} 启动防护盾`)}else if(t.shield){t.shield=false;s.emit('notice','对方护盾挡住了攻击');r.log.push(`${t.name} 挡住了 ${p.name} 的攻擊`)}else{io.to(t.id).emit('effect',{card,until:Date.now()+1200,from:p.name});if(card==='steal'){p.score+=5;t.score=Math.max(0,t.score-5)}r.log.push(`${p.name} 对 ${t.name} 使用 ${card}`)}emit(r)});
 s.on('disconnect',()=>{const r=get(s);if(r)markOffline(r,s)});
 });
 
@@ -481,15 +553,21 @@ const DATA=process.env.DATA_DIR||path.join(__dirname,'data');fs.mkdirSync(DATA,{
 const DBFILE=path.join(DATA,'demo.json');let db={players:{},scores:[],challenges:[],matches:[]};
 try{db={...db,...JSON.parse(fs.readFileSync(DBFILE,'utf8'))}}catch{}
 function persist(){const tmp=DBFILE+'.tmp';fs.writeFileSync(tmp,JSON.stringify(db));fs.renameSync(tmp,DBFILE)}
-function recordPushScores(room){
+function recordPushScores(room){recordGameScores(room,'push')}
+function recordGameScores(room,game){
  const at=Date.now();
  for(const result of room.results){
   const id=room.players.get(result.id)?.session;
   if(!sid(id))continue;
   if(!player(id))db.players[id]={name:result.name,updated:at};
-  db.scores.push({id,game:'push',score:result.earned,at});
+  db.scores.push({id,game,score:result.earned,at});
  }
- try{persist()}catch(error){console.error('Push leaderboard save failed:',error.message)}
+ if(game==='gomoku'&&room.results.length===2){
+  const [a,b]=room.results;
+  const aId=room.players.get(a.id)?.session,bId=room.players.get(b.id)?.session;
+  if(sid(aId)&&sid(bId))db.matches.push({a:aId,b:bId,game,aScore:a.earned,bScore:b.earned,at});
+ }
+ try{persist()}catch(error){console.error('Game leaderboard save failed:',error.message)}
 }
 function sid(v){return typeof v==='string'&&/^[a-f0-9-]{12,80}$/i.test(v)}
 function gameId(g){return ['tap','precision','reaction','stack','memory','bomb','mine'].includes(g)}
@@ -502,6 +580,15 @@ app.post('/api/score',(req,res)=>{const {id,game}=req.body||{},score=Number(req.
 app.post('/api/challenge',(req,res)=>{const {id,game}=req.body||{},score=Number(req.body?.score);if(!sid(id)||!player(id)||!gameId(game)||!Number.isInteger(score)||score<0||score>(game==='mine'?200:100))return res.status(400).json({error:'挑战数据错误'});const c={id:crypto.randomBytes(6).toString('hex'),owner:id,game,score,created:Date.now(),expires:Date.now()+48*3600000,entries:[]};db.challenges.push(c);db.challenges=db.challenges.slice(-1000);persist();res.json({id:c.id,expires:c.expires})});
 app.get('/api/challenge/:id',(req,res)=>{const c=db.challenges.find(x=>x.id===req.params.id);if(!c)return res.status(404).json({error:'挑战不存在'});res.json({id:c.id,ownerName:display(c.owner),game:c.game,score:c.score,expires:c.expires,entries:c.entries.map(x=>({name:display(x.id),score:x.score,at:x.at}))})});
 app.post('/api/challenge/:id/submit',(req,res)=>{const c=db.challenges.find(x=>x.id===req.params.id),id=req.body?.id,score=Number(req.body?.score);if(!c||c.expires<Date.now())return res.status(404).json({error:'挑战已过期或不存在'});if(!sid(id)||!player(id)||id===c.owner||c.entries.some(x=>x.id===id)||!Number.isInteger(score)||score<0||score>(c.game==='mine'?200:100))return res.status(400).json({error:'提交不符合规则'});c.entries.push({id,score,at:Date.now()});db.matches.push({a:c.owner,b:id,game:c.game,aScore:c.score,bScore:score,at:Date.now()});persist();res.json({ok:true,won:score>c.score,tie:score===c.score})});
+app.post('/api/gomoku/history',(req,res)=>{
+ res.set('Cache-Control','no-store');
+ const id=req.body?.session;
+ if(!sid(id))return res.json([]);
+ res.json(db.matches.filter(m=>m.game==='gomoku'&&(m.a===id||m.b===id)).slice(-20).reverse().map(m=>{
+  const first=m.a===id;
+  return {opponent:display(first?m.b:m.a),score:first?m.aScore:m.bScore,otherScore:first?m.bScore:m.aScore,at:m.at};
+ }));
+});
 app.get('/api/rivals/:id',(req,res)=>{const id=req.params.id;if(!sid(id))return res.status(400).json({error:'无效玩家'});const rivals=new Map();for(const m of db.matches){if(m.a!==id&&m.b!==id)continue;const other=m.a===id?m.b:m.a;const x=rivals.get(other)||{id:other,wins:0,losses:0,draws:0,last:0};const a=m.a===id?m.aScore:m.bScore,b=m.a===id?m.bScore:m.aScore;if(a>b)x.wins++;else if(a<b)x.losses++;else x.draws++;x.last=m.at;rivals.set(other,x)}res.json([...rivals.values()].sort((a,b)=>b.last-a.last).map(x=>({...x,name:display(x.id)})))});
 app.get('/api/health',(req,res)=>res.json({ok:true,version:'0.9-room-storage',roomStorage:hasDatabase?'postgres':'memory',roomCount:rooms.size}));
 

@@ -4,6 +4,8 @@
 
   const key = 'party-clash-sound';
   const tones = {
+    'gomoku-stone': [[520,.032,'triangle'],[860,.055,'sine',.023]],
+    'gomoku-clock': [[990,.075,'sine']],
     speed: [[780, .045, 'triangle']],
     precision: [[620, .065, 'triangle'], [930, .08, 'sine', .04]],
     memory: [[550, .075, 'sine'], [825, .065, 'triangle', .035]],

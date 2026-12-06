@@ -366,3 +366,81 @@ for(const game of ['mine','bomb']){
     for(const p of players)p.socket.disconnect();
   });
 }
+
+test('Gomoku host selection, spectators, reconnect, win, color swap, resignation and timeout', {timeout:40000},async()=>{
+ const [a,b,c]=await Promise.all([player('棋手甲'),player('棋手乙'),player('观战者')]);
+ const {code}=await request(a,'create');
+ await request(b,'join',{code});await request(c,'join',{code});
+ let state; a.socket.on('room',r=>state=r);
+ let selected=until(a.socket,'room',r=>r.selectedGame==='gomoku');
+ a.socket.emit('select-game',{game:'gomoku'});await selected;
+ c.socket.emit('gomoku-select',[a.id,c.id]);
+ selected=until(a.socket,'room',r=>r.gomokuSelection?.join()===a.id+','+b.id);
+ a.socket.emit('gomoku-select',[a.id,b.id]);await selected;
+ async function begin(){
+  const playing=until(a.socket,'room',r=>r.phase==='playing'&&r.gomoku);
+  const ready=until(a.socket,'room',r=>r.phase==='rules');
+  a.socket.emit('start',{game:'gomoku'});
+  const instructions=await ready;
+  for(const member of [a,b])member.socket.emit('rules-ready',{round:instructions.round});
+  const r=await playing;
+  await new Promise(resolve=>setTimeout(resolve,Math.max(0,r.startsAt-Date.now())+15));
+  return r;
+ }
+ const first=await begin(), color=first.gomoku.players.map(id=>id===a.id?a:b);
+ async function put(p,cell,moves=state.gomoku.moves){
+  return p.socket.timeout(3000).emitWithAck('gomoku-move',{round:state.round,moves,cell});
+ }
+ assert.equal((await put(c,0)).ok,false);
+ assert.equal((await put(color[1],0)).ok,false);
+ const watch=until(c.socket,'room',r=>r.gomoku?.board[0]===1);
+ assert.equal((await put(color[0],0)).ok,true);
+ const watched=await watch;
+ assert.equal((await put(color[1],0)).ok,false);
+ assert.equal((await put(color[1],15,0)).ok,false);
+ const old=b.id;
+ b.socket.disconnect();
+ const replacement=await player(b.name,b.session);
+ const resumed=r=>r.phase==='playing'&&r.gomoku?.players.includes(replacement.socket.id);
+ const synchronized=Promise.all([until(replacement.socket,'room',resumed),until(a.socket,'room',resumed)]);
+ await request(replacement,'join',{code,resume:true});await synchronized;
+ b.socket=replacement.socket;b.id=replacement.id;
+ assert.equal(state.gomoku.players.includes(old),false);
+ assert.equal(state.gomoku.deadline,watched.gomoku.deadline);
+ const finished=until(c.socket,'room',r=>r.phase==='results'&&r.round===first.round);
+ for(let i=0;i<4;i++){
+  for(const [p,cell] of [[color[1],15+i],[color[0],1+i]]){
+   const moves=state.gomoku.moves;
+   const seen=until(a.socket,'room',r=>r.gomoku?.moves===moves+1);
+   assert.equal((await put(p,cell,moves)).ok,true);
+   await seen;
+  }
+ }
+ const result=await finished;
+ assert.equal(result.gomoku.result.winner,1);
+ assert.equal(result.gomoku.line.length,5);
+ assert.equal(result.results.length,2);
+ assert.equal(result.players.find(p=>p.id===c.id).score,0);
+ const second=await begin();
+ assert.equal(second.gomoku.players[0],color[1].id);
+ assert.equal((await c.socket.timeout(3000).emitWithAck('gomoku-resign',{round:second.round})).ok,false);
+ const resigned=until(a.socket,'room',r=>r.round===second.round&&r.phase==='results');
+ assert.equal((await color[0].socket.timeout(3000).emitWithAck('gomoku-resign',{round:second.round})).ok,true);
+ assert.equal((await resigned).gomoku.result.reason,'resign');
+ const third=await begin();
+ const timed=await until(c.socket,'room',r=>r.round===third.round&&r.phase==='results',23000);
+ assert.deepEqual(timed.gomoku.result,{winner:2,reason:'timeout'});
+ const ranks=await (await fetch(origin+'/api/leaderboard?game=gomoku')).json();
+ assert.equal(ranks.length,2);
+ const history=async p=>(await fetch(origin+'/api/gomoku/history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:p.session})})).json();
+ assert.equal((await history(a)).length,3);
+ assert.deepEqual(await history(c),[]);
+});
+
+test('Gomoku two-player room starts without host selections',async()=>{
+ const players=await Promise.all([player('双人甲'),player('双人乙')]);
+ const [a,b]=players;
+ const playing=until(a.socket,'room',r=>r.phase==='playing'&&r.game==='gomoku');
+ await start('gomoku',players);
+ assert.deepEqual(new Set((await playing).gomoku.players),new Set([a.id,b.id]));
+});
