@@ -12,16 +12,16 @@ test('win directions, overline and exact board boundaries',()=>{
  g.board.fill(1,12,17);
  assert.deepEqual(G.line(g.board,15,1),[]);
 });
-test('validate turns, timer, resignation and full-board draw',()=>{
+test('validate turns, unlimited moves, resignation and full-board draw',()=>{
  const g=G.create(['a','b'],100);
- assert.equal(G.move(g,'a',112,99),false);
  assert.equal(G.move(g,'observer',112,100),false);
  assert.equal(G.move(g,'b',112,100),false);
  assert.equal(G.move(g,'a',225,100),false);
  assert.equal(G.move(g,'a',112,100),true);
  assert.equal(G.move(g,'b',112,110),false);
- assert.equal(G.tick(g,20100),true);
- assert.deepEqual(g.result,{winner:1,reason:'timeout'});
+ assert.equal(G.move(g,'b',113),true);
+ assert.equal(g.result,null);
+ assert.equal('deadline' in g,false);
  const r=G.create(['a','b'],0);
  assert.equal(G.resign(r,'observer',1),false);
  assert.equal(G.resign(r,'a',1),true);

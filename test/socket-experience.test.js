@@ -367,7 +367,7 @@ for(const game of ['mine','bomb']){
   });
 }
 
-test('Gomoku host selection, spectators, reconnect, win, color swap, resignation and timeout', {timeout:40000},async()=>{
+test('Gomoku host selection, spectators, reconnect, win, color swap, and resignation without a turn timeout', {timeout:40000},async()=>{
  const [a,b,c]=await Promise.all([player('棋手甲'),player('棋手乙'),player('观战者')]);
  const {code}=await request(a,'create');
  await request(b,'join',{code});await request(c,'join',{code});
@@ -406,7 +406,8 @@ test('Gomoku host selection, spectators, reconnect, win, color swap, resignation
  await request(replacement,'join',{code,resume:true});await synchronized;
  b.socket=replacement.socket;b.id=replacement.id;
  assert.equal(state.gomoku.players.includes(old),false);
- assert.equal(state.gomoku.deadline,watched.gomoku.deadline);
+ assert.equal(state.gomoku.turn,watched.gomoku.turn);
+ assert.equal(state.endsAt,null);
  const finished=until(c.socket,'room',r=>r.phase==='results'&&r.round===first.round);
  for(let i=0;i<4;i++){
   for(const [p,cell] of [[color[1],15+i],[color[0],1+i]]){
@@ -428,8 +429,13 @@ test('Gomoku host selection, spectators, reconnect, win, color swap, resignation
  assert.equal((await color[0].socket.timeout(3000).emitWithAck('gomoku-resign',{round:second.round})).ok,true);
  assert.equal((await resigned).gomoku.result.reason,'resign');
  const third=await begin();
- const timed=await until(c.socket,'room',r=>r.round===third.round&&r.phase==='results',23000);
- assert.deepEqual(timed.gomoku.result,{winner:2,reason:'timeout'});
+ assert.equal(third.endsAt,null);
+ assert.equal('deadline' in third.gomoku,false);
+ await new Promise(resolve=>setTimeout(resolve,20500));
+ assert.equal(state.phase,'playing');
+ const black=[a,b].find(p=>p.id===third.gomoku.players[0]);
+ assert.equal((await put(black,112)).ok,true);
+ assert.equal((await black.socket.timeout(3000).emitWithAck('gomoku-resign',{round:third.round})).ok,true);
  const ranks=await (await fetch(origin+'/api/leaderboard?game=gomoku')).json();
  assert.equal(ranks.length,2);
  const history=async p=>(await fetch(origin+'/api/gomoku/history',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session:p.session})})).json();

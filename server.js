@@ -32,14 +32,12 @@ function startGomoku(r){
  const black=same?identities.indexOf(previous[1]):rand(2);
  r.gomokuColors=[identities[black],identities[1-black]];
  r.roundPlayerIds=[ids[black],ids[1-black]];
- r.gomoku=Gomoku.create(r.roundPlayerIds,r.startsAt);
- r.endsAt=r.gomoku.deadline;
+ r.startsAt=Date.now();
+ r.endsAt=null;
+ r.gomoku=Gomoku.create(r.roundPlayerIds);
 }
 function updateGomoku(r){
- clearTimeout(r.timer);
- r.endsAt=r.gomoku.deadline;
  if(!r.gomoku.result){
-  r.timer=setTimeout(()=>{if(r.phase==='playing'&&r.game==='gomoku'){Gomoku.tick(r.gomoku,Date.now());updateGomoku(r)}},Math.max(1,r.endsAt-Date.now()));
   io.to(r.code).emit('room',publicRoom(r));return;
  }
  const {winner,reason}=r.gomoku.result;
@@ -458,9 +456,7 @@ for(const action of ['move','resign'])s.on('gomoku-'+action,(input,ack)=>{
  const r=get(s),g=r?.gomoku;
  if(!g||r.game!=='gomoku'||r.phase!=='playing'||input?.round!==r.round||
     !g.players.includes(s.id)||r.players.get(s.id)?.online===false)return reply({ok:false});
- const now=Date.now();
- if(Gomoku.tick(g,now)){updateGomoku(r);return reply({ok:false})}
- const ok=action==='move'?(input.moves===g.moves&&Gomoku.move(g,s.id,input.cell,now)):Gomoku.resign(g,s.id,now);
+ const ok=action==='move'?(input.moves===g.moves&&Gomoku.move(g,s.id,input.cell)):Gomoku.resign(g,s.id);
  if(ok)updateGomoku(r);
  reply({ok});
 });

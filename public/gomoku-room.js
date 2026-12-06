@@ -1,5 +1,5 @@
 (function(){
- let view,key, lastCelebration,clockOffset=0;
+ let view,key, lastCelebration;
  function enter({room,myId,socket,root}){
   if(!room.gomoku){root.textContent='正在同步棋局…';return}
   const round=room.code+'-'+room.round;
@@ -7,14 +7,13 @@
    leave();key=round;
    root.replaceChildren();
    view=GomokuView.create(root,{
-    move(cell){socket.emit('gomoku-move',{round:room.round,moves:view.moves,cell})},
+    move(cell){return socket.timeout(3000).emitWithAck('gomoku-move',{round:room.round,moves:view.moves,cell})},
     resign(){socket.emit('gomoku-resign',{round:room.round})}
    });
   }
-  clockOffset=room.serverNow-performance.now();
   view.moves=room.gomoku.moves;
   view.update(room.gomoku,{labels:room.gomoku.players.map(id=>room.players.find(p=>p.id===id)?.name||'玩家'),
-   playerId:myId,now:()=>performance.now()+clockOffset,celebrate:lastCelebration!==round});
+   playerId:myId,celebrate:lastCelebration!==round});
   if(room.gomoku.result?.winner)lastCelebration=round;
  }
  function selection(room,host,socket,anchor){
