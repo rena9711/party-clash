@@ -1,0 +1,12 @@
+{
+  "compileType": "game",
+  "projectname": "party-clash-bomb-warmup",
+  "appid": "touristappid",
+  "setting": {
+    "es6": true,
+    "minified": false
+  },
+  "packOptions": {
+    "ignore": [{ "type": "file", "value": "README.md" }]
+  }
+}
